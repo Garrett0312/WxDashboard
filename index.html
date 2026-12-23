@@ -32,7 +32,6 @@
     --accent: #3aa0ff;
     --text: #e8f0f8;
     --muted: #6a8099;
-    --radar-crop: 57px;
   }
 
   html, body {
@@ -187,12 +186,6 @@
     margin-top: -10%;*/
     border: none; display: block;
   }
-  /* Radar mode: push iframe up to hide the white header bar.
-     Adjust --radar-crop to match the height of the bar you see. */
-  #satellite.radar-mode iframe {
-    height: calc(100% + var(--radar-crop, 60px));
-    margin-top: calc(-1 * var(--radar-crop, 60px));
-  }
   #satellite .sat-label {
     position: absolute;
     /*top: 1px; left: 380px;*/
@@ -208,6 +201,38 @@
     z-index: 10;
     pointer-events: none;
   }
+  #mrms-container { display: none; position: absolute; inset: 0; z-index: 5; }
+  #mrms-map { position: absolute; inset: 0; }
+  /* City names: bright with a dark outline so they read over the radar */
+  #mrms-map .leaflet-marker-icon div {
+    font-size: 12px !important; font-weight: 600; color: #fff !important;
+    text-shadow: -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000, 1px 1px 0 #000, 0 0 4px #000 !important;
+  }
+  #mrms-time, #mrms-legend {
+    position: absolute; bottom: 10px; z-index: 1000; pointer-events: none;
+    background: rgba(11,15,20,0.85); border-radius: 3px;
+  }
+  #mrms-alert-key {
+    display: none; position: absolute; left: 10px; bottom: 46px; z-index: 1000; pointer-events: none;
+    background: rgba(11,15,20,0.85); border-radius: 3px; padding: 4px 10px;
+    font-family: 'Bebas Neue', sans-serif; font-size: 13px; letter-spacing: 1.2px; color: #fff;
+  }
+  #mrms-alert-key span { display: inline-block; width: 10px; height: 10px; margin-right: 6px; }
+  #mrms-time {
+    left: 10px; padding: 3px 10px; color: var(--accent);
+    font-family: 'Bebas Neue', sans-serif; font-size: 16px; letter-spacing: 1.5px;
+  }
+  #mrms-legend { left: 50%; transform: translateX(-50%); width: 500px; max-width: 55%; padding: 3px; background: #fff; }
+  #mrms-legend img { display: block; width: 100%; }
+  #mrms-product-bar {
+    display: none; position: absolute; right: 10px; bottom: 10px; z-index: 20; gap: 4px;
+  }
+  #mrms-product-bar button {
+    font-family: 'Bebas Neue', sans-serif; font-size: 12px; letter-spacing: 1.5px;
+    color: var(--accent); background: rgba(11,15,20,0.85);
+    border: 1px solid rgba(58,160,255,0.5); border-radius: 3px; padding: 3px 10px; cursor: pointer;
+  }
+  #mrms-product-bar button.active { background: var(--accent); color: #0b0f14; }
   .sat-crop-container {
     position: relative;
     width: 100%;
@@ -891,6 +916,18 @@
     background: #0d1219 !important;
   }
 
+  .leaflet-label-pane {
+    filter: brightness(2.2) drop-shadow(0 0 1px #000) drop-shadow(0 0 1px #000);
+  }
+
+  #satellite .leaflet-control-attribution {
+    font-size: 8px;
+    color: #9aa4b2;
+    background: rgba(11,15,20,0.6);
+    padding: 0 4px;
+  }
+  #satellite .leaflet-control-attribution a { color: #9aa4b2; }
+
   /* Legend box bottom-left */
   #spc-legend {
     position: absolute;
@@ -1117,6 +1154,19 @@
     loading="lazy"
     sandbox="allow-scripts allow-same-origin allow-popups allow-forms"
   ></iframe> 
+  <!-- MRMS product toggle (only visible while MRMS is open) -->
+  <div id="mrms-product-bar">
+    <button data-product="cref" onclick="chooseMrmsProduct('cref')">CREF</button>
+    <button data-product="bref" onclick="chooseMrmsProduct('bref')">BREF</button>
+    <button data-product="ptype" onclick="chooseMrmsProduct('ptype')">PTYPE</button>
+  </div>
+  <!-- MRMS radar loop, drawn on its own Leaflet map -->
+  <div id="mrms-container">
+    <div id="mrms-map"></div>
+    <div id="mrms-time">LOADING RADAR…</div>
+    <div id="mrms-alert-key"></div>
+    <div id="mrms-legend"><img id="mrms-legend-img" alt="Radar color scale"></div>
+  </div>
   <!-- SPC map lives INSIDE the satellite panel -->
   <div id="spc-map-container">
 
@@ -1599,6 +1649,7 @@ function initWithLocation(lat, lon) {
   fetchAlerts();
   fetchForecast();
   fetchSun();
+  checkSevereNearby();
   //console.log('Current Location:',LAT, LON);
 }
 
@@ -2797,38 +2848,7 @@ function truncateDescription(desc, plainText = false) {
     ? trimmed.replace(/\n+/g, ' // ').trim()
     : trimmed.replace(/\n/g, '<br>');
 }
-/*
-// ---- ALERT BACKGROUND COLORING ----
-// Priority-ordered list: first match wins (warnings before watches).
-// Only includes events likely to affect a land-based location.
-const ALERT_BG_COLORS = [
-  { match: 'Tornado Warning',              hex: '#FF0000' },
-  { match: 'Severe Thunderstorm Warning',  hex: '#FFA500' },
-  { match: 'Flash Flood Warning',          hex: '#8B0000' },
-  { match: 'Flash Flood Statement',        hex: '#8B0000' },
-  { match: 'Tornado Watch',                hex: '#FFFF00' },
-  { match: 'Severe Thunderstorm Watch',    hex: '#DB7093' },
-  { match: 'Flash Flood Watch',            hex: '#2E8B57' },
-  { match: 'Blizzard Warning',             hex: '#FF4500' },
-  { match: 'Snow Squall Warning',          hex: '#C71585' },
-  { match: 'Ice Storm Warning',            hex: '#8B008B' },
-  { match: 'Winter Storm Warning',         hex: '#FF69B4' },
-  { match: 'Extreme Wind Warning',         hex: '#FF8C00' },
-  { match: 'High Wind Warning',            hex: '#DAA520' },
-  { match: 'Flood Warning',               hex: '#00FF00' },
-  { match: 'Excessive Heat Warning',       hex: '#C71585' },
-  { match: 'Freeze Warning',               hex: '#483D8B' },
-  { match: 'Red Flag Warning',             hex: '#FF1493' },
-  { match: 'Dust Storm Warning',           hex: '#FFE4C4' },
-  { match: 'Fire Warning',                 hex: '#A0522D' },
-  // Watches (lower priority — only used if no warnings active)
-  { match: 'Winter Storm Watch',           hex: '#4682B4' },
-  { match: 'High Wind Watch',              hex: '#B8860B' },
-  { match: 'Flood Watch',                  hex: '#2E8B57' },
-  { match: 'Excessive Heat Watch',         hex: '#800000' },
-  { match: 'Freeze Watch',                 hex: '#00FFFF' },
-  { match: 'Fire Weather Watch',           hex: '#FFDEAD' },
-];*/
+
 
 // ---- ALERT BACKGROUND COLORING ----
 // Priority-ordered list: first match wins (position = priority, for sorting and for the page tint).
@@ -2966,24 +2986,7 @@ try { seenHoldAlerts = new Set(JSON.parse(sessionStorage.getItem('seenHoldAlerts
 
 const ALERT_BG_DEFAULT = '#0b0f14'; // matches your --bg root variable
 
-/*function applyAlertBackground(alerts) {
-  let chosenHex = null;
 
-  // Separate into warnings and watches
-  const warnings = alerts.filter(a => a.properties.event && a.properties.event.includes('Warning'));
-  const watches  = alerts.filter(a => a.properties.event && a.properties.event.includes('Watch'));
-
-  // Try warnings first (in priority order), then watches
-  const prioritized = [...warnings, ...watches];
-
-  for (const entry of ALERT_BG_COLORS) {
-    const hit = prioritized.find(a => a.properties.event === entry.match);
-    if (hit) { chosenHex = entry.hex; break; }
-  }
-
-  const targetColor = chosenHex ? hexToMutedBg(chosenHex) : ALERT_BG_DEFAULT;
-  document.documentElement.style.setProperty('--bg', targetColor);
-}*/
 function applyAlertBackground(alerts) {
   let chosenHex = null, chosenMatch = '';
 
@@ -5220,17 +5223,6 @@ function plotSkewT(data) {
 
     const opacity = layer.cover >= 0.80 ? 0.35 : (layer.cover >= 0.60 ? 0.22 : 0.12);
     
-    /*if (type === 'St' || type === 'As' || type === 'Cs') {
-      dynamicCloudShapes.push({
-        type: 'rect', xref: 'paper', yref: 'y',
-        x0: 0, x1: 1,
-        y0: layer.pTop,
-        y1: layer.pBase,
-        fillcolor: `rgba(240, 245, 255, ${opacity*0.8})`,
-        line: { width: type === 'Cs' ? 1 : 0, color: 'rgba(255,255,255,0.4)', dash: 'dot' }
-      });
-      return;
-    }*/
     if (type === 'St' || type === 'As' || type === 'Cs') {
       const thickness = layer.pBase - layer.pTop;
       const edgeSize = thickness * 0.25; // top and bottom 25% are the feathered edges
@@ -6578,8 +6570,8 @@ const SAT_SOURCES = {
     label: 'SATELLITE — N IOWA TRUE COLOR',
   },
   radar: {
-    url: 'https://radar.weather.gov/?settings=v1_eyJhZ2VuZGEiOnsiaWQiOiJuYXRpb25hbCIsImNlbnRlciI6Wy05My40NTQsNDIuMDY2XSwibG9jYXRpb24iOlstOTMuNSw0Mi4wNzVdLCJ6b29tIjo4LCJsYXllciI6ImJyZWZfcWNkIn0sImFuaW1hdGluZyI6dHJ1ZSwiYmFzZSI6ImRhcmtjYW52YXMiLCJhcnRjYyI6ZmFsc2UsImNvdW50eSI6ZmFsc2UsImN3YSI6ZmFsc2UsInJmYyI6ZmFsc2UsInN0YXRlIjp0cnVlLCJtZW51IjpmYWxzZSwic2hvcnRGdXNlZE9ubHkiOnRydWUsIm9wYWNpdHkiOnsiYWxlcnRzIjowLjgsImxvY2FsIjowLjYsImxvY2FsU3RhdGlvbnMiOjAuODUsIm5hdGlvbmFsIjoxfX0%3D',
-    label: 'NWS — COMPOSITE REFLECTIVITY',
+    url: 'about:blank',   // drawn on its own map (see RADAR SETTINGS), not in the iframe
+    label: null,
   },
   spc: {
     url: null,
@@ -6595,77 +6587,471 @@ const SAT_SOURCES = {
   }
 };
 
+// ---- MRMS RADAR SETTINGS ----
+const MRMS_CFG = {
+  severeMiles:  100,            // BREF comes up for tornado / severe t-storm warnings this close
+  severeSwitchPanel: false,     // true = also jump to RADAR for those (warnings at your location always do)
+  frames:       12,             // number of images in the loop
+  spacingMin:   4,              // minutes between frames (2 is the finest; loop covers about (frames - 1) x this)
+  framesTv:     6,    // TV mode: number of images in the loop
+  spacingMinTv: 4,    // TV mode: minutes between frames
+  frameMs:      400,            // how long each frame shows
+  holdMs:       1800,           // pause on the newest frame
+  refreshMin:     5,   // CREF and PTYPE: minutes between data checks
+  refreshMinBref: 2,   // BREF: minutes between data checks             // how often to check for new radar data
+  center:       [41.81, -92.88],
+  zoom:         7.5,
+  opacity:      1,              // radar layer, 0 to 1 (map lines and names are drawn on top)
+  countyColor:  'rgba(90,95,108,0.9)',
+  stateColor:   '#ffffff',
+  showCounties: true,
+  showAlerts:   true,           // watches / warnings from api.weather.gov
+  alertFill:    0.4,            // county-based alert shading, 0 to 1
+  alertRefreshMin: 1,
+  // Outline thickness in pixels. "Edge" is the black border behind the color (0 = no black border).
+  areaLine:     1.5,            // county-based watch/warning areas
+  areaEdge:     0.75,
+  polygonLine:  3,              // storm-based warning polygons
+  polygonEdge:  1.5,
+};
 
-// TV ONLY: replace the heavy interactive NWS radar with a lightweight looping GIF.
-// Swap CONUS-LARGE for a single radar site (e.g. KDMX) if you want a local view.
-const DEBUG_ON = window.location.search.includes('debug=1') || localStorage.getItem('debug') === '1';
-const TV_RADAR_GIF = 'https://radar.weather.gov/ridge/standard/CONUS-LARGE_loop.gif';
-//const TV_RADAR_GIF = 'https://radar.weather.gov/ridge/standard/UPPERMISSVLY_loop.gif';
-//const TV_RADAR_GIF = 'https://radar.weather.gov/ridge/standard/CONUS_loop.gif';
-if (IS_TV) {
-  // Zoom/crop tuning: ZOOM = magnification, FOCUS_X 0% is the left edge / FOCUS_Y = point to zoom toward 0% is the top edge
-  const ZOOM = 3.3, FOCUS_X = '55%', FOCUS_Y = '32%';
-  const TV_DEBUG = DEBUG_ON;
-  const radarScript = `
-    var img=document.getElementById("r"),dbg=document.getElementById("dbg");
-    var Z0=${ZOOM},X0=${parseFloat(FOCUS_X) / 100},Y0=${parseFloat(FOCUS_Y) / 100},z=Z0,cx=X0,cy=Y0,nw=0,nh=0,drag=false,lx=0,ly=0;
-    try{var sv=JSON.parse(localStorage.getItem("radarView"));if(sv&&sv.z>=1&&sv.z<=8){z=sv.z;cx=sv.cx;cy=sv.cy;}}catch(e){}
-    var saveT;function saveView(){clearTimeout(saveT);saveT=setTimeout(function(){try{localStorage.setItem("radarView",JSON.stringify({z:z,cx:cx,cy:cy}));}catch(e){}},400);}
-    function geom(){var w=innerWidth,h=innerHeight,b=Math.min(w/nw,h/nh);return{w:w,h:h,W:nw*b*z,H:nh*b*z};}
-    function pos(g){var L=g.w/2-cx*g.W,T=g.h/2-cy*g.H;
-    L=g.W<=g.w?(g.w-g.W)/2:Math.min(0,Math.max(g.w-g.W,L));
-    T=g.H<=g.h?(g.h-g.H)/2:Math.min(0,Math.max(g.h-g.H,T));return{L:L,T:T};}
-    function apply(){if(!nw)return;var g=geom(),p=pos(g);
-    cx=g.W>g.w?(g.w/2-p.L)/g.W:0.5;cy=g.H>g.h?(g.h/2-p.T)/g.H:0.5;
-    img.style.width=g.W+"px";img.style.height=g.H+"px";img.style.left=p.L+"px";img.style.top=p.T+"px";img.style.visibility="visible";
-    if(dbg)dbg.textContent="zoom "+z.toFixed(2)+"x  X "+(cx*100).toFixed(0)+"%  Y "+(cy*100).toFixed(0)+"%";saveView();}
-    addEventListener("wheel",function(e){e.preventDefault();var g=geom(),p=pos(g),ix=(e.clientX-p.L)/g.W,iy=(e.clientY-p.T)/g.H;
-    z=Math.min(8,Math.max(1,z*(e.deltaY<0?1.15:1/1.15)));var g2=geom(),L=e.clientX-ix*g2.W,T=e.clientY-iy*g2.H;
-    cx=(g2.w/2-L)/g2.W;cy=(g2.h/2-T)/g2.H;apply();},{passive:false});
-    addEventListener("mousedown",function(e){drag=true;lx=e.clientX;ly=e.clientY;document.body.style.cursor="grabbing";});
-    addEventListener("mouseup",function(){drag=false;document.body.style.cursor="grab";});
-    addEventListener("mouseleave",function(){drag=false;});
-    addEventListener("mousemove",function(e){if(!drag)return;var g=geom();cx-=(e.clientX-lx)/g.W;cy-=(e.clientY-ly)/g.H;lx=e.clientX;ly=e.clientY;apply();});
-    addEventListener("dblclick",function(){z=Z0;cx=X0;cy=Y0;apply();});
-    addEventListener("resize",apply);
+// Only these alerts are drawn. Order = priority (highest first).
+const MRMS_ALERT_COLORS = [
+  ['Tornado Warning', '#FF0000'], ['Severe Thunderstorm Warning', '#FFA500'],
+  ['Flash Flood Warning', '#8B0000'], ['Flash Flood Statement', '#8B0000'],
+  ['Tornado Watch', '#FFFF00'], ['Severe Thunderstorm Watch', '#DB7093'],
+  ['Flash Flood Watch', '#2E8B57'], ['Blizzard Warning', '#FF4500'],
+  ['Snow Squall Warning', '#C71585'], ['Ice Storm Warning', '#8B008B'],
+  ['Winter Storm Warning', '#FF69B4'], ['Lake Effect Snow Warning', '#008B8B'],
+  ['Extreme Wind Warning', '#FF8C00'], ['High Wind Warning', '#DAA520'],
+  ['Flood Warning', '#00FF00'], ['Excessive Heat Warning', '#C71585'],
+  ['Extreme Heat Warning', '#C71585'], ['Freeze Warning', '#483D8B'],
+  ['Extreme Cold Warning', '#0000FF'], ['Red Flag Warning', '#FF1493'],
+  ['Dust Storm Warning', '#FFE4C4'], ['Fire Warning', '#A0522D'],
+  // Watches
+  ['Winter Storm Watch', '#4682B4'], ['High Wind Watch', '#B8860B'],
+  ['Flood Watch', '#2E8B57'], ['Excessive Heat Watch', '#800000'],
+  ['Extreme Heat Watch', '#800000'], ['Freeze Watch', '#00FFFF'],
+  ['Extreme Cold Watch', '#5F9EA0'], ['Fire Weather Watch', '#FFDEAD'],
+  // Advisories
+  ['Winter Weather Advisory', '#7B68EE'], ['Wind Advisory', '#D2B48C'],
+  ['Dense Fog Advisory', '#708090'], ['Freezing Fog Advisory', '#008080'],
+  ['Heat Advisory', '#FF7F50'], ['Frost Advisory', '#6495ED'],
+  ['Flood Advisory', '#00FF7F'], ['Special Weather Statement', '#FFE4B5'],
+  ['Cold Weather Advisory', '#AFEEEE'], ['Dense Smoke Advisory', '#F0E68C'],
+  ['Air Quality Alert', '#808080'],
+];
 
-    var SF_X=0.11,SF_Y=0.055,SF_W=0.09,SF_H=0.04,SHOW_W=220;
+// State FIPS code -> postal code, used to ask only for the states on screen
+const MRMS_STATE_CODES = Object.fromEntries(('01AL 04AZ 05AR 06CA 08CO 09CT 10DE 11DC 12FL 13GA 16ID 17IL 18IN 19IA 20KS 21KY 22LA 23ME 24MD 25MA 26MI ' +
+  '27MN 28MS 29MO 30MT 31NE 32NV 33NH 34NJ 35NM 36NY 37NC 38ND 39OH 40OK 41OR 42PA 44RI 45SC 46SD 47TN 48TX 49UT 50VT 51VA 53WA 54WV 55WI 56WY')
+  .split(' ').map(x => [x.slice(0, 2), x.slice(2)]));
 
-    var sImg=document.getElementById("s"),stamp=document.getElementById("stamp");
-    sImg.src=img.src;
-    function sizeStamp(){var S=SHOW_W/(SF_W*nw);sImg.style.width=(nw*S)+"px";sImg.style.height=(nh*S)+"px";sImg.style.left=(-SF_X*nw*S)+"px";sImg.style.bottom=(-SF_Y*nh*S)+"px";stamp.style.width=SHOW_W+"px";stamp.style.height=(SF_H*nh*S)+"px";stamp.style.visibility="visible";}
-    img.onload=function(){nw=img.naturalWidth;nh=img.naturalHeight;sizeStamp();apply();};
-    if(img.complete&&img.naturalWidth)img.onload();
-    var sizeWait=setInterval(function(){if(img.naturalWidth){clearInterval(sizeWait);img.onload();}},50);
-    var GIF_URL="${TV_RADAR_GIF}",REFRESH_MIN=3;
-    function refreshGif(){var n=new Image();n.onload=function(){var u=n.src;img.src=u;sImg.src=u;nw=n.naturalWidth;nh=n.naturalHeight;sizeStamp();apply();};n.src=GIF_URL+"?t="+Date.now();}
-    setInterval(refreshGif,REFRESH_MIN*60000);
-    `;
-    /* ------ Date and time radar overlay: var SF_X=0.015,SF_Y=0.055,SF_W=0.185,SF_H=0.04,SHOW_W=240;   ------- */
-    /* ------ Time Only radar overlay: var SF_X=0.11,SF_Y=0.055,SF_W=0.09,SF_H=0.04,SHOW_W=220;         ------- */
-  const tvRadarHtml =
-    '<body style="margin:0;background:#0b0f14;overflow:hidden;cursor:grab">' +
-    '<img id="r" draggable="false" src="' + TV_RADAR_GIF + '" style="visibility:hidden;position:absolute;left:0;top:0;max-width:none;user-select:none">' +
-    '<div id="stamp" style="visibility:hidden;position:fixed;left:6px;bottom:6px;overflow:hidden;border:1px solid #000;border-radius:3px;background:#000;pointer-events:none"><img id="s" style="position:absolute;left:0;bottom:0;max-width:none"></div>' +
-    (TV_DEBUG ? '<div id="dbg" style="position:fixed;right:6px;bottom:6px;padding:2px 6px;background:rgba(0,0,0,.7);color:#0f0;font:11px monospace;pointer-events:none"></div>' : '') +
-    '<script>' + radarScript + '<\/script><\/body>';
-  SAT_SOURCES.radar.srcdoc = tvRadarHtml;   // loaded via iframe srcdoc (no data: URL)
-}
+const MRMS_PRODUCTS = {
+  cref:  { layer: 'conus_cref_qcd', label: 'RADAR — COMPOSITE REFLECTIVITY' },
+  bref:  { layer: 'conus_bref_qcd', label: 'RADAR — BASE REFLECTIVITY' },
+  ptype: { layer: 'conus_pcpn_typ', label: 'RADAR — PRECIP TYPE' },
+};
+const mrmsUrl = layer => 'https://opengeo.ncep.noaa.gov/geoserver/conus/' + layer + '/ows';
 
-function loadSatFrame(src) {
-  const frame = document.getElementById('sat-iframe');
-  if (src.srcdoc) {
-    //frame.srcdoc = src.srcdoc;
-    frame.srcdoc = src.srcdoc.replace(TV_RADAR_GIF, TV_RADAR_GIF + '?t=' + Date.now());
-  } else {
-    frame.removeAttribute('srcdoc');
-    frame.src = src.url;
+// mrmsChoice is what you picked (remembered); mrmsProduct is what is showing right now.
+let mrmsChoice = MRMS_PRODUCTS[localStorage.getItem('mrmsProduct')] ? localStorage.getItem('mrmsProduct') : 'cref';
+let severeNearby = [];      // [{ key, ends }] tornado / severe warnings within severeMiles
+// Warnings you have already switched away from BREF during (kept across the page reload)
+let severeDismissed = new Set();
+try { severeDismissed = new Set(JSON.parse(sessionStorage.getItem('severeDismissed') || '[]')); } catch (e) {}
+let mrmsProduct = mrmsChoice;
+let mrmsMap = null;
+let mrmsFrames = [];        // [{ time, layer, ready }], oldest first
+let mrmsIndex = 0;
+let mrmsPlayTimer = null, mrmsRefreshTimer = null;
+let mrmsRequest = 0;        // lets a newer request cancel an older, slower one
+
+function updateRadarLabel() {
+  SAT_SOURCES.radar.label = MRMS_PRODUCTS[mrmsProduct].label + (severeNearby.length ? '  •  SVR NEARBY' : '');
+  if (typeof satMode !== 'undefined' && satMode === 'radar') {
+    document.getElementById('sat-label-text').textContent = SAT_SOURCES.radar.label;
   }
 }
+
+function applyMrmsProduct() {
+  SAT_SOURCES.radar.label = MRMS_PRODUCTS[mrmsProduct].label;
+  document.querySelectorAll('#mrms-product-bar button').forEach(b =>
+    b.classList.toggle('active', b.dataset.product === mrmsProduct));
+  document.getElementById('mrms-legend-img').src = mrmsUrl(MRMS_PRODUCTS[mrmsProduct].layer) +
+    '?service=WMS&version=1.3.0&request=GetLegendGraphic&format=image/png&layer=' + MRMS_PRODUCTS[mrmsProduct].layer;
+  if (mrmsProduct === 'ptype') document.getElementById('mrms-legend-img').src = 'MRMS_Legend.png';
+  document.getElementById('mrms-legend').style.width = mrmsProduct === 'ptype' ? '500px' : '';
+}
+
+function startMrmsRefresh() {
+  clearInterval(mrmsRefreshTimer);
+  const min = mrmsProduct === 'bref' ? MRMS_CFG.refreshMinBref : MRMS_CFG.refreshMin;
+  mrmsRefreshTimer = setInterval(refreshMrms, min * 60000);
+}
+
+// BREF while there is a nearby severe warning you have not switched away from; otherwise your choice
+function updateRadarProduct() {
+  const severe = severeNearby.some(w => !severeDismissed.has(w.key));
+  const want = severe ? 'bref' : mrmsChoice;
+  if (want !== mrmsProduct) {
+    mrmsProduct = want;
+    applyMrmsProduct();
+    if (satMode === 'radar') { clearMrmsFrames(); refreshMrms(); startMrmsRefresh(); }
+  }
+  updateRadarLabel();
+}
+
+// A product button was clicked
+function chooseMrmsProduct(product) {
+  mrmsChoice = product;
+  localStorage.setItem('mrmsProduct', product);
+  if (product !== 'bref') {
+    severeNearby.forEach(w => severeDismissed.add(w.key));
+    try { sessionStorage.setItem('severeDismissed', JSON.stringify([...severeDismissed].slice(-100))); } catch (e) {}
+  }
+  updateRadarProduct();
+}
+
+// ---- Tornado / Severe T-Storm warnings near the dashboard location ----
+// Distance in miles from the location to a warning polygon (0 = inside it)
+function milesToWarning(geometry) {
+  const lat = Number(LAT), lon = Number(LON);
+  const kx = 69.17 * Math.cos(lat * Math.PI / 180), ky = 69.05;
+  const polygons = geometry.type === 'Polygon' ? [geometry.coordinates] : geometry.coordinates;
+  let best = Infinity;
+  for (const polygon of polygons) {
+    const ring = polygon[0];
+    if (isPointInPoly([lon, lat], ring)) return 0;
+    for (let i = 1; i < ring.length; i++) {
+      const ax = (ring[i - 1][0] - lon) * kx, ay = (ring[i - 1][1] - lat) * ky;
+      const dx = (ring[i][0] - lon) * kx - ax, dy = (ring[i][1] - lat) * ky - ay;
+      const t = Math.max(0, Math.min(1, -(ax * dx + ay * dy) / (dx * dx + dy * dy || 1)));
+      best = Math.min(best, Math.hypot(ax + t * dx, ay + t * dy));
+    }
+  }
+  return best;
+}
+
+let severeSeen = new Set();
+
+async function checkSevereNearby() {
+  try {
+    const res = await fetch('https://api.weather.gov/alerts/active?status=actual&event=' +
+      encodeURIComponent('Tornado Warning,Severe Thunderstorm Warning'), { cache: 'no-store' });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const features = (await res.json()).features || [];
+    severeNearby = features.flatMap(f => {
+      const p = f.properties, vtec = p.parameters?.VTEC?.[0] || '';
+      if (!f.geometry || p.messageType === 'Cancel' || /\.(CAN|EXP)\./.test(vtec)) return [];
+      if (milesToWarning(f.geometry) > MRMS_CFG.severeMiles) return [];
+      // the VTEC event number stays the same when a warning is updated
+      const id = vtec.match(/\.(\w{4}\.[A-Z]{2}\.[A-Z]\.\d{4})\./);
+      return [{ key: id ? id[1] : f.id, ends: Date.parse(p.ends || p.expires) || Infinity }];
+    });
+  } catch (e) {
+    console.warn('Nearby severe check failed', e);       // keep what we knew, minus anything expired
+  }
+  severeNearby = severeNearby.filter(w => w.ends > Date.now());
+  const isNew = severeNearby.some(w => !severeSeen.has(w.key));
+  severeNearby.forEach(w => severeSeen.add(w.key));
+  updateRadarProduct();
+  if (isNew && MRMS_CFG.severeSwitchPanel && satMode !== 'radar') cycleSource('radar');
+}
+
+function initMrmsMap() {
+  mrmsMap = L.map('mrms-map', {
+    center: MRMS_CFG.center, zoom: MRMS_CFG.zoom,
+    zoomSnap: 0.25, zoomDelta: 0.5,
+    attributionControl: false, fadeAnimation: false,
+  });
+  ['radarPane', 'countyPane', 'haloPane', 'bordersPane'].forEach((name, i) => {
+    mrmsMap.createPane(name).style.zIndex = 300 + i * 50;
+    mrmsMap.getPane(name).style.pointerEvents = 'none';
+  });
+  addStateLines(mrmsMap, 'haloPane', 'bordersPane');
+  addInterstates(mrmsMap);
+  mrmsCounties = fetch('https://cdn.jsdelivr.net/npm/us-atlas@3/counties-10m.json')
+    .then(r => r.json())
+    .then(topo => topojson.feature(topo, topo.objects.counties).features
+      .map((f, i) => ({ feature: f, fips: String(f.id), bounds: L.geoJSON(f).getBounds(),
+                        topo, shape: topo.objects.counties.geometries[i] })));
+  mrmsCounties.then(list => {
+    if (!MRMS_CFG.showCounties) return;
+    L.geoJSON(list.map(c => c.feature), {
+      pane: 'countyPane', renderer: L.canvas({ pane: 'countyPane' }), interactive: false,
+      style: { fill: false, color: MRMS_CFG.countyColor, weight: 0.8 },
+    }).addTo(mrmsMap);
+  }).catch(e => console.warn('County lines unavailable', e));
+
+  // county shading sits under the radar, warning outlines above the map lines
+  mrmsMap.createPane('alertFillPane').style.zIndex = 250;
+  mrmsMap.createPane('alertLinePane').style.zIndex = 455;
+  mrmsMap.createPane('warnPane').style.zIndex = 460;
+  ['alertFillPane', 'alertLinePane', 'warnPane'].forEach(p => mrmsMap.getPane(p).style.pointerEvents = 'none');
+  mrmsFillRenderer = L.canvas({ pane: 'alertFillPane' });
+  mrmsWarnRenderer = L.canvas({ pane: 'warnPane' });
+  mrmsLineRenderer = L.canvas({ pane: 'alertLinePane' });
+  mrmsAlertLayer = L.layerGroup().addTo(mrmsMap);
+  mrmsMap.on('moveend', () => {
+    if (satMode !== 'radar') return;
+    drawMrmsAlerts();
+    mrmsStatesInView().then(states => { if (states !== mrmsAlertStates) refreshMrmsAlerts(); });
+  });
+  //addCityLabels(mrmsMap);
+  //addTileLabels(mrmsMap);
+  addMrmsHomeButton(mrmsMap);
+  (IS_TV ? addCityLabels : addTileLabels)(mrmsMap);
+}
+
+// Button under the + / - zoom buttons that goes back to the default center and zoom
+function addMrmsHomeButton(map) {
+  const Home = L.Control.extend({
+    options: { position: 'topleft' },
+    onAdd() {
+      const box = L.DomUtil.create('div', 'leaflet-bar');
+      const link = L.DomUtil.create('a', '', box);
+      link.href = '#';
+      link.title = 'Back to default view';
+      link.innerHTML = '&#8962;';
+      link.style.fontSize = '20px';
+      L.DomEvent.disableClickPropagation(box);
+      L.DomEvent.on(link, 'click', e => {
+        L.DomEvent.preventDefault(e);
+        map.setView(MRMS_CFG.center, MRMS_CFG.zoom);
+      });
+      return box;
+    },
+  });
+  map.addControl(new Home());
+}
+
+// ---- MRMS watches / warnings ----
+let mrmsCounties = null, mrmsAlertLayer = null, mrmsFillRenderer = null, mrmsWarnRenderer = null, mrmsLineRenderer = null;
+let mrmsAlerts = [], mrmsAlertStates = '', mrmsAlertTimer = null, mrmsAlertRequest = 0, mrmsAlertError = false;
+
+async function mrmsStatesInView() {
+  const view = mrmsMap.getBounds();
+  const codes = (await mrmsCounties)
+    .filter(c => view.intersects(c.bounds))
+    .map(c => MRMS_STATE_CODES[c.fips.slice(0, 2)])
+    .filter(Boolean);
+  return [...new Set(codes)].sort().join(',');
+}
+
+async function refreshMrmsAlerts() {
+  if (!MRMS_CFG.showAlerts || satMode !== 'radar') return;
+  const request = ++mrmsAlertRequest;
+  try {
+    const states = await mrmsStatesInView();
+    let features = [];
+    if (states) {
+      const res = await fetch('https://api.weather.gov/alerts/active?status=actual&area=' + states +
+        '&event=' + encodeURIComponent(MRMS_ALERT_COLORS.map(a => a[0]).join(',')), { cache: 'no-store' });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      features = (await res.json()).features || [];
+    }
+    if (request !== mrmsAlertRequest) return;
+    mrmsAlerts = features.filter(f => f.properties.messageType !== 'Cancel');
+    mrmsAlertStates = states;
+    mrmsAlertError = false;
+  } catch (e) {
+    console.warn('MRMS alerts update failed', e);
+    if (request !== mrmsAlertRequest) return;
+    mrmsAlertError = true;
+  }
+  drawMrmsAlerts();
+}
+
+async function drawMrmsAlerts() {
+  const counties = await mrmsCounties.catch(() => []);
+  if (satMode !== 'radar') return;
+  const view = mrmsMap.getBounds();
+  const rankOf = f => MRMS_ALERT_COLORS.findIndex(a => a[0] === f.properties.event);
+  const countyRank = new Map();   // FIPS -> highest-priority county alert
+  const polygons = [];
+  const shown = new Set();
+
+  mrmsAlerts.forEach(f => {
+    const rank = rankOf(f);
+    if (rank < 0) return;
+    if (f.geometry) {                                    // storm-based polygon
+      if (view.intersects(L.geoJSON(f).getBounds())) polygons.push({ f, rank });
+    } else {                                             // county / zone based
+      (f.properties.geocode?.SAME || []).forEach(code => {
+        const fips = code.slice(1);
+        if (!countyRank.has(fips) || rank < countyRank.get(fips)) countyRank.set(fips, rank);
+      });
+    }
+  });
+
+  mrmsAlertLayer.clearLayers();
+  const areas = new Map();        // alert rank -> counties, for one outline around each area
+  counties.forEach(c => {
+    const rank = countyRank.get(c.fips);
+    if (rank === undefined || !view.intersects(c.bounds)) return;
+    shown.add(rank);
+    if (!areas.has(rank)) areas.set(rank, []);
+    areas.get(rank).push(c);
+    const color = MRMS_ALERT_COLORS[rank][1];
+    L.geoJSON(c.feature, {
+      pane: 'alertFillPane', renderer: mrmsFillRenderer, interactive: false,
+      style: { color, weight: 1, fillColor: color, fillOpacity: MRMS_CFG.alertFill },
+    }).addTo(mrmsAlertLayer);
+  });
+  // outline (no fill) around each county-based area, above the radar; highest priority drawn last
+  [...areas.keys()].sort((x, y) => y - x).forEach(rank => {
+    const list = areas.get(rank);
+    const outline = topojson.merge(list[0].topo, list.map(c => c.shape));
+    const { areaLine: line, areaEdge: edge } = MRMS_CFG;
+    [['#000000', edge ? line + 2 * edge : 0], [MRMS_ALERT_COLORS[rank][1], line]].filter(x => x[1]).forEach(([color, weight]) => {
+      L.geoJSON(outline, {
+        pane: 'alertLinePane', renderer: mrmsLineRenderer, interactive: false,
+        style: { color, weight, fill: false },
+      }).addTo(mrmsAlertLayer);
+    });
+  });
+  // lowest priority first, so tornado warnings end up on top
+  polygons.sort((x, y) => y.rank - x.rank).forEach(({ f, rank }) => {
+    shown.add(rank);
+    const { polygonLine: line, polygonEdge: edge } = MRMS_CFG;
+    [['#000000', edge ? line + 2 * edge : 0], [MRMS_ALERT_COLORS[rank][1], line]].filter(x => x[1]).forEach(([color, weight]) => {
+      L.geoJSON(f, {
+        pane: 'warnPane', renderer: mrmsWarnRenderer, interactive: false,
+        style: { color, weight, fill: false },
+      }).addTo(mrmsAlertLayer);
+    });
+  });
+
+  // Color key for only what is on screen
+  const key = document.getElementById('mrms-alert-key');
+  const rows = [...shown].sort((x, y) => x - y).map(r =>
+    '<div><span style="background:' + MRMS_ALERT_COLORS[r][1] + '"></span>' + MRMS_ALERT_COLORS[r][0] + '</div>');
+  if (mrmsAlertError) rows.unshift('<div>ALERT UPDATE FAILED — RETRYING</div>');
+  key.innerHTML = rows.join('');
+  key.style.display = rows.length ? 'block' : 'none';
+}
+
+function clearMrmsAlerts() {
+  mrmsAlertRequest++;
+  mrmsAlerts = []; mrmsAlertStates = ''; mrmsAlertError = false;
+  if (mrmsAlertLayer) mrmsAlertLayer.clearLayers();
+  document.getElementById('mrms-alert-key').style.display = 'none';
+}
+
+// Times NOAA currently has for this layer (milliseconds, oldest first)
+async function fetchMrmsTimes(layer) {
+  const res = await fetch(mrmsUrl(layer) + '?service=WMS&version=1.3.0&request=GetCapabilities', { cache: 'no-store' });
+  if (!res.ok) throw new Error('HTTP ' + res.status);
+  const xml = new DOMParser().parseFromString(await res.text(), 'text/xml');
+  const dim = xml.querySelector('Dimension[name="time"]');
+  return dim.textContent.trim().split(',').map(t => Date.parse(t)).filter(Number.isFinite).sort((x, y) => x - y);
+}
+
+// Pick `frames` images about `spacingMin` apart, always ending on the newest one.
+// Older frames sit on fixed clock marks, so an update only downloads what is actually new.
+function pickMrmsTimes(times) {
+  const newest = times[times.length - 1];
+  //const step = Math.max(2, MRMS_CFG.spacingMin) * 60000;
+  const step = Math.max(2, IS_TV ? MRMS_CFG.spacingMinTv : MRMS_CFG.spacingMin) * 60000;
+  const count = IS_TV ? MRMS_CFG.framesTv : MRMS_CFG.frames;
+  const lastMark = Math.floor((newest - 1) / step) * step;
+  const picked = [newest];
+  let end = times.length - 1;            // only look at images older than the last one picked
+  for (let i = 0; i < count - 1 && end > 0; i++) {
+    const want = lastMark - i * step;
+    let best = end - 1;
+    while (best > 0 && Math.abs(times[best - 1] - want) <= Math.abs(times[best] - want)) best--;
+    picked.unshift(times[best]);
+    end = best;
+  }
+  return picked;
+}
+
+async function refreshMrms() {
+  const request = ++mrmsRequest;
+  const layerName = MRMS_PRODUCTS[mrmsProduct].layer;
+  try {
+    const times = pickMrmsTimes(await fetchMrmsTimes(layerName));
+    if (request !== mrmsRequest || satMode !== 'radar') return;
+
+    const old = new Map(mrmsFrames.map(f => [f.time, f]));
+    mrmsFrames = times.map(time => {
+      if (old.has(time)) { const f = old.get(time); old.delete(time); return f; }
+      const frame = { time, ready: false };
+      frame.layer = L.tileLayer.wms(mrmsUrl(layerName), {
+        layers: layerName, format: 'image/png', transparent: true,
+        time: new Date(time).toISOString(),
+        pane: 'radarPane', tileSize: 512, opacity: 0,
+      });
+      frame.layer.on('loading', () => { frame.ready = false; });
+      frame.layer.on('load',    () => { frame.ready = true; });
+      frame.layer.addTo(mrmsMap);
+      return frame;
+    });
+    old.forEach(f => mrmsMap.removeLayer(f.layer));   // drop frames that aged out
+  } catch (e) {
+    console.warn('MRMS radar update failed', e);
+    if (request === mrmsRequest) document.getElementById('mrms-time').textContent = 'RADAR UPDATE FAILED — RETRYING';
+  }
+}
+
+// Show one frame and schedule the next. Frames still downloading are skipped.
+function playMrms() {
+  const ready = mrmsFrames.filter(f => f.ready);
+  let wait = MRMS_CFG.frameMs;
+  if (ready.length) {
+    mrmsIndex = (mrmsIndex + 1) % ready.length;
+    const shown = ready[mrmsIndex];
+    mrmsFrames.forEach(f => f.layer.setOpacity(f === shown ? MRMS_CFG.opacity : 0));
+    const minutesOld = Math.max(0, Math.round((Date.now() - shown.time) / 60000));
+    document.getElementById('mrms-time').textContent =
+      new Date(shown.time).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) + '  •  ' + minutesOld + ' MIN AGO';
+    if (mrmsIndex === ready.length - 1) wait = MRMS_CFG.holdMs;
+  }
+  mrmsPlayTimer = setTimeout(playMrms, wait);
+}
+
+function clearMrmsFrames() {
+  mrmsRequest++;
+  mrmsFrames.forEach(f => mrmsMap.removeLayer(f.layer));
+  mrmsFrames = [];
+  document.getElementById('mrms-time').textContent = 'LOADING RADAR…';
+}
+
+// Start the loop when MRMS is opened; stop it and free memory when it is closed.
+function showMrms(on) {
+  document.getElementById('mrms-container').style.display = on ? 'block' : 'none';
+  document.getElementById('mrms-product-bar').style.display = on ? 'flex' : 'none';
+  clearTimeout(mrmsPlayTimer);
+  clearInterval(mrmsRefreshTimer);
+  clearInterval(mrmsAlertTimer);
+  if (!on) { if (mrmsMap) { clearMrmsFrames(); clearMrmsAlerts(); } return; }
+
+  document.getElementById('sat-iframe').style.display = 'none';
+  if (!mrmsMap) initMrmsMap();
+  mrmsMap.invalidateSize();
+  refreshMrms();
+  //mrmsRefreshTimer = setInterval(refreshMrms, MRMS_CFG.refreshMin * 60000);
+  startMrmsRefresh();
+  playMrms();
+  refreshMrmsAlerts();
+  mrmsAlertTimer = setInterval(refreshMrmsAlerts, MRMS_CFG.alertRefreshMin * 60000);
+}
+applyMrmsProduct();
+
+
+const DEBUG_ON = window.location.search.includes('debug=1') || localStorage.getItem('debug') === '1';
+
+function loadSatFrame(src) {
+  document.getElementById('sat-iframe').src = src.url;
+}
+
 
 
 
 let satMode = localStorage.getItem('satMode') || 'satellite';
+if (satMode === 'mrms') satMode = 'radar';   // the old MRMS tab is now RADAR
 const SOURCE_ORDER = ['satellite', 'radar', 'spc', 'meso', 'fronts'];
 
 function cycleSource(target) {
@@ -6698,10 +7084,8 @@ function cycleSource(target) {
   //document.getElementById('sat-iframe').src             = src.url;
   loadSatFrame(src);
   document.getElementById('sat-label-text').textContent = src.label;
-  //document.getElementById('satellite').classList.toggle('radar-mode', satMode === 'radar');
-  document.getElementById('satellite').classList.toggle('radar-mode', satMode === 'radar' && !IS_TV);
 
-  // The two buttons always show the two sources that are NOT active
+  // The buttons always show the sources that are NOT active
   const others = SOURCE_ORDER.filter(s => s !== satMode);
   document.getElementById('sat-toggle').textContent = others[0].toUpperCase();
   document.getElementById('spc-toggle').textContent = others[1].toUpperCase();
@@ -6729,6 +7113,9 @@ function cycleSource(target) {
         document.querySelector('#satellite .sat-label').style.transform = 'translateX(-50%)';
         //document.querySelector('#satellite .sat-label').style.left = '365px';
       }
+
+  if (satMode !== 'radar' && satMode !== 'spc') document.getElementById('sat-iframe').style.display = 'block';
+  showMrms(satMode === 'radar');
   }
 
 //<script id="spc-panel-script">
@@ -6773,7 +7160,7 @@ const SPC_CITIES = [
   [40.82, -96.68, 'Lincoln'],
   [39.10, -94.58, 'Kansas City'],
   [37.69, -97.34, 'Wichita'],
-  [35.47, -97.52, 'OKC'],
+  [35.47, -97.52, 'Oklahoma City'],
   [36.15, -95.99, 'Tulsa'],
   [35.22, -101.83, 'Amarillo'],
   [31.85, -102.37, 'Midland'],
@@ -6791,7 +7178,7 @@ const SPC_CITIES = [
   [41.85, -87.65, 'Chicago'],
   [39.77, -86.16, 'Indianapolis'],
   [42.33, -83.05, 'Detroit'],
-  [43.00, -83.04, 'Flint'],
+  [43.01, -83.69, 'Flint'],
   [41.66, -83.56, 'Toledo'],
   [41.50, -81.69, 'Cleveland'],
   [40.44, -79.99, 'Pittsburgh'],
@@ -6808,13 +7195,13 @@ const SPC_CITIES = [
   [30.33, -81.66, 'Jacksonville'],
   [27.95, -82.46, 'Tampa'],
   [25.77, -80.19, 'Miami'],
-  [30.33, -89.33, 'Gulfport'],
+  [30.37, -89.09, 'Gulfport'],
   [29.95, -90.07, 'New Orleans'],
   [30.69, -88.04, 'Mobile'],
   [32.36, -86.30, 'Montgomery'],
   [33.52, -86.81, 'Birmingham'],
-  [35.47, -89.96, 'Jackson TN'],
-  [32.30, -90.18, 'Jackson MS'],
+  [35.61, -88.81, 'Jackson'],
+  [32.30, -90.18, 'Jackson'],
   [34.74, -92.29, 'Little Rock'],
   [38.63, -90.20, 'St Louis'],
   [36.89, -76.26, 'Norfolk'],
@@ -6826,10 +7213,263 @@ const SPC_CITIES = [
   [41.76, -72.68, 'Hartford'],
   [39.95, -75.17, 'Philadelphia'],
   [42.65, -73.75, 'Albany'],
-  [43.16, -77.61, 'Rochester NY'],
+  [43.16, -77.61, 'Rochester'],
   [42.89, -78.87, 'Buffalo'],
   [44.48, -73.21, 'Burlington'],
-  [43.66, -70.26, 'Portland ME'],
+  [43.66, -70.26, 'Portland'],
+ 
+  // ---- Added: Iowa picks, state capitals, largest cities ----
+  // Iowa
+  [43.14, -95.14, 'Spencer'],
+  [42.50, -94.17, 'Fort Dodge'],
+  [42.03, -93.63, 'Ames'],
+  [43.15, -93.20, 'Mason City'],
+  [42.49, -92.34, 'Waterloo'],
+  [43.30, -91.79, 'Decorah'],
+  [42.50, -90.66, 'Dubuque'],
+  [41.52, -90.58, 'Davenport'],
+  [40.62, -93.93, 'Lamoni'],
+  [41.02, -92.41, 'Ottumwa'],
+  [40.81, -91.11, 'Burlington'],
+  // Alabama
+  [34.73, -86.59, 'Huntsville'],
+  [33.21, -87.57, 'Tuscaloosa'],
+  // Alaska
+  [58.30, -134.42, 'Juneau'],
+  [61.22, -149.90, 'Anchorage'],
+  [64.84, -147.72, 'Fairbanks'],
+  [61.58, -149.44, 'Wasilla'],
+  [55.34, -131.65, 'Ketchikan'],
+  // Arizona
+  [35.20, -111.65, 'Flagstaff'],
+  [32.69, -114.63, 'Yuma'],
+  [34.54, -112.47, 'Prescott'],
+  [34.48, -114.32, 'Lake Havasu City'],
+  // Arkansas
+  [36.06, -94.16, 'Fayetteville'],
+  [35.39, -94.40, 'Fort Smith'],
+  [35.84, -90.70, 'Jonesboro'],
+  [33.44, -94.04, 'Texarkana'],
+  // California
+  [38.58, -121.49, 'Sacramento'],
+  [37.34, -121.89, 'San Jose'],
+  [36.74, -119.79, 'Fresno'],
+  [35.37, -119.02, 'Bakersfield'],
+  [40.59, -122.39, 'Redding'],
+  [40.80, -124.16, 'Eureka'],
+  // Colorado
+  [40.59, -105.08, 'Fort Collins'],
+  [38.25, -104.61, 'Pueblo'],
+  [39.06, -108.55, 'Grand Junction'],
+  // Connecticut
+  [41.19, -73.20, 'Bridgeport'],
+  [41.31, -72.93, 'New Haven'],
+  [41.05, -73.54, 'Stamford'],
+  [41.56, -73.05, 'Waterbury'],
+  // Delaware
+  [39.16, -75.52, 'Dover'],
+  [39.75, -75.55, 'Wilmington'],
+  // Florida
+  [30.44, -84.28, 'Tallahassee'],
+  [28.54, -81.38, 'Orlando'],
+  [30.42, -87.22, 'Pensacola'],
+  [26.64, -81.87, 'Fort Myers'],
+  // Georgia
+  [32.46, -84.99, 'Columbus'],
+  [33.47, -81.97, 'Augusta'],
+  [32.84, -83.63, 'Macon'],
+  [32.08, -81.09, 'Savannah'],
+  // Hawaii
+  [21.31, -157.86, 'Honolulu'],
+  [19.72, -155.08, 'Hilo'],
+  [20.89, -156.47, 'Kahului'],
+  [21.98, -159.37, 'Lihue'],
+  // Idaho
+  [43.49, -112.04, 'Idaho Falls'],
+  [42.87, -112.45, 'Pocatello'],
+  [47.68, -116.78, "Coeur d'Alene"],
+  [42.56, -114.46, 'Twin Falls'],
+  // Illinois
+  [39.80, -89.65, 'Springfield'],
+  [42.27, -89.09, 'Rockford'],
+  [40.69, -89.59, 'Peoria'],
+  [40.12, -88.24, 'Champaign'],
+  [39.94, -91.41, 'Quincy'],
+  // Indiana
+  [41.08, -85.14, 'Fort Wayne'],
+  [37.97, -87.57, 'Evansville'],
+  [41.68, -86.25, 'South Bend'],
+  [40.42, -86.88, 'Lafayette'],
+  // Kansas
+  [39.05, -95.68, 'Topeka'],
+  [38.84, -97.61, 'Salina'],
+  [37.75, -100.02, 'Dodge City'],
+  [38.88, -99.33, 'Hays'],
+  [39.35, -101.71, 'Goodland'],
+  // Kentucky
+  [38.20, -84.87, 'Frankfort'],
+  [38.04, -84.50, 'Lexington'],
+  [36.99, -86.44, 'Bowling Green'],
+  [37.77, -87.11, 'Owensboro'],
+  [37.08, -88.60, 'Paducah'],
+  // Louisiana
+  [30.45, -91.19, 'Baton Rouge'],
+  [32.53, -93.75, 'Shreveport'],
+  [30.22, -92.02, 'Lafayette'],
+  [30.23, -93.22, 'Lake Charles'],
+  [32.51, -92.12, 'Monroe'],
+  // Maine
+  [44.31, -69.78, 'Augusta'],
+  [44.10, -70.21, 'Lewiston'],
+  [44.80, -68.77, 'Bangor'],
+  [46.68, -68.02, 'Presque Isle'],
+  // Maryland
+  [38.98, -76.49, 'Annapolis'],
+  [39.41, -77.41, 'Frederick'],
+  [39.64, -77.72, 'Hagerstown'],
+  [38.36, -75.60, 'Salisbury'],
+  // Massachusetts
+  [42.26, -71.80, 'Worcester'],
+  [42.10, -72.59, 'Springfield'],
+  [42.63, -71.32, 'Lowell'],
+  [41.64, -70.93, 'New Bedford'],
+  // Michigan
+  [42.73, -84.56, 'Lansing'],
+  [42.96, -85.67, 'Grand Rapids'],
+  [42.28, -83.74, 'Ann Arbor'],
+  [44.76, -85.62, 'Traverse City'],
+  [46.54, -87.40, 'Marquette'],
+  // Minnesota
+  [46.79, -92.10, 'Duluth'],
+  [45.56, -94.16, 'St Cloud'],
+  [44.16, -94.00, 'Mankato'],
+  // Mississippi
+  [31.33, -89.29, 'Hattiesburg'],
+  [34.26, -88.70, 'Tupelo'],
+  [33.41, -91.06, 'Greenville'],
+  [32.36, -88.70, 'Meridian'],
+  // Missouri
+  [38.58, -92.17, 'Jefferson City'],
+  [37.21, -93.29, 'Springfield'],
+  [38.95, -92.33, 'Columbia'],
+  [37.08, -94.51, 'Joplin'],
+  // Montana
+  [45.78, -108.50, 'Billings'],
+  [46.87, -113.99, 'Missoula'],
+  [45.68, -111.04, 'Bozeman'],
+  // Nebraska
+  [40.92, -98.34, 'Grand Island'],
+  [40.70, -99.08, 'Kearney'],
+  [41.12, -100.77, 'North Platte'],
+  [41.87, -103.67, 'Scottsbluff'],
+  [42.03, -97.42, 'Norfolk'],
+  // Nevada
+  [39.16, -119.77, 'Carson City'],
+  [39.53, -119.81, 'Reno'],
+  [40.83, -115.76, 'Elko'],
+  [39.25, -114.89, 'Ely'],
+  // New Hampshire
+  [43.21, -71.54, 'Concord'],
+  [42.99, -71.46, 'Manchester'],
+  [43.07, -70.76, 'Portsmouth'],
+  [42.93, -72.28, 'Keene'],
+  // New Jersey
+  [40.22, -74.74, 'Trenton'],
+  [39.36, -74.42, 'Atlantic City'],
+  [39.95, -74.20, 'Toms River'],
+  // New Mexico
+  [35.69, -105.94, 'Santa Fe'],
+  [32.32, -106.77, 'Las Cruces'],
+  [33.39, -104.52, 'Roswell'],
+  [36.73, -108.22, 'Farmington'],
+  // New York
+  [42.10, -75.92, 'Binghamton'],
+  // North Carolina
+  [35.78, -78.64, 'Raleigh'],
+  [36.07, -79.79, 'Greensboro'],
+  [34.23, -77.94, 'Wilmington'],
+  [35.05, -78.88, 'Fayetteville'],
+  [35.60, -82.55, 'Asheville'],
+  // North Dakota
+  [46.81, -100.78, 'Bismarck'],
+  [47.93, -97.03, 'Grand Forks'],
+  [48.23, -101.30, 'Minot'],
+  [48.15, -103.62, 'Williston'],
+  // Ohio
+  [41.08, -81.52, 'Akron'],
+  [39.76, -84.19, 'Dayton'],
+  // Oklahoma
+  [34.61, -98.39, 'Lawton'],
+  [36.40, -97.88, 'Enid'],
+  [34.93, -95.77, 'McAlester'],
+  // Oregon
+  [44.94, -123.04, 'Salem'],
+  [44.05, -123.09, 'Eugene'],
+  [44.06, -121.32, 'Bend'],
+  [42.33, -122.88, 'Medford'],
+  // Pennsylvania
+  [40.27, -76.88, 'Harrisburg'],
+  [40.61, -75.49, 'Allentown'],
+  [42.13, -80.09, 'Erie'],
+  [41.41, -75.66, 'Scranton'],
+  // Rhode Island
+  [41.82, -71.41, 'Providence'],
+  [41.49, -71.31, 'Newport'],
+  // South Carolina
+  [34.00, -81.03, 'Columbia'],
+  [34.85, -82.39, 'Greenville'],
+  [33.69, -78.89, 'Myrtle Beach'],
+  [34.20, -79.76, 'Florence'],
+  // South Dakota
+  [44.37, -100.35, 'Pierre'],
+  [44.08, -103.23, 'Rapid City'],
+  [45.46, -98.49, 'Aberdeen'],
+  [44.31, -96.80, 'Brookings'],
+  [44.90, -97.12, 'Watertown'],
+  // Tennessee
+  [35.96, -83.92, 'Knoxville'],
+  [35.05, -85.31, 'Chattanooga'],
+  [36.53, -87.36, 'Clarksville'],
+  // Texas
+  [27.80, -97.40, 'Corpus Christi'],
+  [33.58, -101.86, 'Lubbock'],
+  [27.51, -99.51, 'Laredo'],
+  // Utah
+  [40.23, -111.66, 'Provo'],
+  [41.22, -111.97, 'Ogden'],
+  [37.10, -113.58, 'St George'],
+  [41.74, -111.83, 'Logan'],
+  // Vermont
+  [44.26, -72.58, 'Montpelier'],
+  [43.61, -72.97, 'Rutland'],
+  [42.85, -72.56, 'Brattleboro'],
+  // Virginia
+  [37.27, -79.94, 'Roanoke'],
+  [37.41, -79.14, 'Lynchburg'],
+  [38.03, -78.48, 'Charlottesville'],
+  // Washington
+  [47.04, -122.90, 'Olympia'],
+  [47.66, -117.43, 'Spokane'],
+  [46.60, -120.51, 'Yakima'],
+  [48.75, -122.48, 'Bellingham'],
+  // West Virginia
+  [38.35, -81.63, 'Charleston'],
+  [38.42, -82.45, 'Huntington'],
+  [39.63, -79.96, 'Morgantown'],
+  [39.27, -81.56, 'Parkersburg'],
+  [40.06, -80.72, 'Wheeling'],
+  // Wisconsin
+  [43.04, -87.91, 'Milwaukee'],
+  [44.51, -88.02, 'Green Bay'],
+  [43.80, -91.24, 'La Crosse'],
+  [44.81, -91.50, 'Eau Claire'],
+  [44.96, -89.63, 'Wausau'],
+  // Wyoming
+  [41.14, -104.82, 'Cheyenne'],
+  [42.87, -106.31, 'Casper'],
+  [41.31, -105.59, 'Laramie'],
+  [44.29, -105.50, 'Gillette'],
+  [41.59, -109.20, 'Rock Springs'],
 ];
 
 
@@ -7006,6 +7646,16 @@ async function loadBaseLayer() {
   });
 }
 
+// ---- State lines shared by the SPC and MRMS maps: dark edge under a light line ----
+function addStateLines(map, haloPane, linePane) {
+  [[haloPane, '#000000', 3.5], [linePane, MRMS_CFG.stateColor, 1.5]].forEach(([pane, color, weight]) => {
+    loadBaseLayer().then(base => {
+      base.eachLayer(l => { l.options.pane = pane; l.setStyle({ color, weight }); });
+      base.addTo(map);
+    });
+  });
+}
+
 // ---- City label markers ----
 function addCityLabels(map) {
   SPC_CITIES.forEach(([lat, lon, name]) => {
@@ -7065,6 +7715,44 @@ async function switchSPCLayer(btn) {
     buildLegend([], false);
   }
 }
+
+// SPC & MRMS city locations 
+function addTileLabels(map) {
+  map.createPane('labelPane').style.zIndex = 470;
+  map.getPane('labelPane').style.pointerEvents = 'none';
+  //L.tileLayer('https://basemaps.cartocdn.com/rastertiles/dark_only_labels/{z}/{x}/{y}.png?key=cb1_5ul5_1_b3141d558fde667d2210edb4',
+  //  { pane: 'labelPane' }).addTo(map);
+  L.tileLayer('https://basemaps.cartocdn.com/rastertiles/dark_only_labels/{z}/{x}/{y}@2x.png?key=cb1_5ul5_1_b3141d558fde667d2210edb4',
+    { pane: 'labelPane'}).addTo(map);
+  L.control.attribution({ position: 'topright', prefix: false })
+    .addAttribution('© OpenStreetMap contributors © CARTO').addTo(map);
+}
+
+// SPC & MRMS Interstates
+let interstateData = null;   // downloaded once, shared by both maps
+
+function addInterstates(map) {
+  const url = 'https://tigerweb.geo.census.gov/arcgis/rest/services/TIGERweb/Transportation/MapServer/0/query' +
+    '?where=' + encodeURIComponent("RTTYP='I'") +
+    '&geometry=-104,36,-82,49&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326' +
+    '&outFields=NAME&maxAllowableOffset=0.005&geometryPrecision=3&f=geojson';
+  if (!interstateData) interstateData = fetch(url).then(r => r.json());
+  map.createPane('roadPane').style.zIndex = 360;       // above radar and counties, below state lines
+  map.getPane('roadPane').style.pointerEvents = 'none';
+  const renderer = L.canvas({ pane: 'roadPane' });
+
+  interstateData.then(data => {
+    const width = 1.5;    // red line thickness
+    const stroke = 0.5;   // black edge on each side
+    [['#000000', width + 2 * stroke], ['#f93939', width]].forEach(([color, weight]) => {
+      L.geoJSON(data, {
+        pane: 'roadPane', renderer, interactive: false,
+        style: { color, weight, opacity: 0.4 },
+      }).addTo(map);
+    });
+  }).catch(e => { interstateData = null; console.warn('Interstates unavailable', e); });
+}
+
 // ---- One-time map init (called when SPC panel first becomes visible) ----
 async function initSPCMap() {
   if (spcMapReady) {
@@ -7092,12 +7780,13 @@ async function initSPCMap() {
   spcMap.getPane('bordersPane').style.pointerEvents = 'none';
 
   // Base layer (state borders)
-  const base = await loadBaseLayer();
-  base.addTo(spcMap);
-  spcBaseLayer = base;
+  spcMap.createPane('haloPane').style.zIndex = 390;
+  spcMap.getPane('haloPane').style.pointerEvents = 'none';
+  addStateLines(spcMap, 'haloPane', 'bordersPane');
 
   // City labels
-  addCityLabels(spcMap);
+  //addCityLabels(spcMap);
+  (IS_TV ? addCityLabels : addTileLabels)(spcMap);
 
   // Load default layer (D1 Outlook — first button)
   const defaultBtn = document.querySelector('.spc-btn[data-primary]');
@@ -7285,22 +7974,6 @@ async function loadModelSounding(icao = null, targetHour = null) {
     } catch (e) { console.warn("Manual fetch failed", e); }
   
   
-  /*} else {
-    // AUTO PATH: single fetch — the BUFKIT file itself always holds the
-    // current model cycle, there's no per-hour filename to loop over
-    const url = `https://api.allorigins.win/raw?url=${encodeURIComponent(`https://metfs1.agron.iastate.edu/data/bufkit/${model.toLowerCase()}/${model.toLowerCase()}_${modelStationICAO}.buf`)}`;
-    try {
-      const res = await fetch(url);
-      if (res.ok) {
-        const t = await res.text();
-        if (t && t.length >= 200) {
-          text = t;
-          usedHour = String(new Date().getUTCHours()).padStart(2, '0');
-        }
-      }
-    } catch (e) { console.warn("Auto fetch failed", e); }
-  }*/
-  
     // hour looping file search method
   } else {
     // AUTO PATH: Use your existing loop to find the valid file
@@ -7345,12 +8018,6 @@ async function loadModelSounding(icao = null, targetHour = null) {
   // --- PARSING & PLOTTING ---
   // Pass the targetHour to the parser so it knows which block to pick
   const data = parseBUFKIT(text, targetHour); 
-
-  //if (!data || data.length < 5) {
-  //  label.textContent = `${model} parse failed`;
-  //  label.style.color = '#ff6060';
-  //  return;
-  //}
 
   if (!data || data.length < 5) {
     label.textContent = `${model} parse failed`;
@@ -7663,15 +8330,6 @@ function toggleArtemis() {
 
 
 // ---- INIT ----
-//fetchAlerts();
-//fetchAmbient();
-//fetchForecast();
-//fetchCLI();
-//fetchSun();
-//fetchWxStories();
-//loadSounding();
-
-// ---- INIT ----
 fetchAmbient();
 fetchCLI();
 fetchWxStories();
@@ -7696,6 +8354,7 @@ if (navigator.geolocation) {
 //startAlertsCycle();
 
 setInterval(fetchAlerts,    5 * 60 * 1000);
+setInterval(checkSevereNearby, 60 * 1000);
 setInterval(fetchAmbient,   5  * 60 * 1000);
 setInterval(fetchForecast,  15 * 60 * 1000);
 setInterval(fetchWxStories, 30 * 60 * 1000);
@@ -7724,8 +8383,7 @@ setInterval(() => {location.reload(true);}, 1 * 60 * 60 * 1000);
 //const OTHER_RECYCLE_MIN = 45;   // recycle satellite/meso/fronts iframe (minutes)
 //const PAGE_RELOAD_MIN   = 55;   // full page reload (minutes) - same as your old script
 
-const RADAR_RECYCLE_MIN = IS_TV ? 45 : 30;   // recycle radar/map iframe this often (minutes)
-const OTHER_RECYCLE_MIN = IS_TV ? 30 : 45;   // recycle satellite/meso/fronts iframe (minutes)
+const OTHER_RECYCLE_MIN = IS_TV ? 30  : 45;   // recycle satellite/meso/fronts iframe (minutes)
 const PAGE_RELOAD_MIN   = IS_TV ? 120 : 55;   // full page reload (minutes)
 
 // 1. Recycle the map iframe. Loads the EXACT url for the current mode, untouched.
@@ -7747,8 +8405,7 @@ function recycleSatFrame() {
   satFrame.src = 'about:blank';               // free the old page's memory first
   setTimeout(() => { loadSatFrame(src); }, 1500);
 }
-setInterval(() => { if (satMode === 'radar') recycleSatFrame(); }, RADAR_RECYCLE_MIN * 60 * 1000);
-setInterval(() => { if (satMode !== 'radar') recycleSatFrame(); }, OTHER_RECYCLE_MIN * 60 * 1000);
+setInterval(recycleSatFrame, OTHER_RECYCLE_MIN * 60 * 1000);   // does nothing while the radar or SPC map is up
 
 // 2. Full page reload. Checks the network first so a Wi-Fi blip can't leave the TV
 //    stuck on a "page not found" screen - it just retries every minute until it works.
@@ -7836,16 +8493,6 @@ if (DEBUG_ON) {
       ' | ' + frameHtml +
       ' | up ' + upMin + 'm | fr ' + frMin + 'm | ' + satMode + prevNote;
   }, 5000);
-  /*  setInterval(() => {
-    let heapHtml = 'no heap API';
-    if (performance.memory) {
-      const mb = Math.round(performance.memory.usedJSHeapSize / 1048576);
-      const col = mb < 70 ? '#0f0' : mb < 100 ? '#ff0' : mb < 130 ? '#ffa500' : '#f33';
-      heapHtml = '<span style="color:' + col + ';font-weight:bold">' + mb + 'MB heap</span>';
-    }
-    dbg.innerHTML = innerWidth + 'x' + innerHeight + ' @' + devicePixelRatio + 'x | ' + heapHtml +
-      ' | up ' + Math.round((Date.now() - PAGE_START) / 60000) + 'm | ' + satMode;
-  }, 5000);*/
 }
 
 // Hidden debug toggle: triple-click the clock to turn debug on/off (saved, then reloads)
