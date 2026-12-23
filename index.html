@@ -630,6 +630,12 @@
     max-height: 100%;
     border: 3px solid rgba(255,255,255,0.1);
   }
+  .alert-box[data-alert] { cursor: pointer; user-select: none; }
+  #alert-popup {
+    position: fixed; z-index: 5000; overflow-y: auto; height: auto; max-height: calc(100vh - 20px);
+    box-sizing: border-box; font-size: 14px; padding: 12px 16px;
+  }
+
   .alert-box.ok {
     background: rgba(58,160,255,0.05);
     border-color: rgba(58,160,255,0.15);
@@ -1159,6 +1165,7 @@
     <button data-product="cref" onclick="chooseMrmsProduct('cref')">CREF</button>
     <button data-product="bref" onclick="chooseMrmsProduct('bref')">BREF</button>
     <button data-product="ptype" onclick="chooseMrmsProduct('ptype')">PTYPE</button>
+    <button id="mrms-radar-toggle" onclick="setRadarVisible(mrmsRadarHidden)">RADAR ON</button>
   </div>
   <!-- MRMS radar loop, drawn on its own Leaflet map -->
   <div id="mrms-container">
@@ -3160,7 +3167,8 @@ async function fetchAlerts() {
         const ends  = a.properties.ends || a.properties.expires;
 
         // Apply styles: transparent background/border, solid text
-        html += `<div class="alert-box" style="background: ${bgRgba}; border-color: ${borderRgba}; color: ${textColor};">
+        //html += `<div class="alert-box" style="background: ${bgRgba}; border-color: ${borderRgba}; color: ${textColor};">
+        html += `<div class="alert-box" data-alert="${a.properties.id}" style="background: ${bgRgba}; border-color: ${borderRgba}; color: ${textColor};">
           <div class="alert-head" style="color: ${textColor};">${eventName}</div>
           A ${eventName} has been issued from ${formatAlertTime(onset)} until ${formatAlertTime(ends)}<br><br>
           ${eventName.includes('Warning')
@@ -3170,6 +3178,8 @@ async function fetchAlerts() {
       });
     }
     document.getElementById('alert-content-inner').innerHTML = html;
+    popupAlerts = alerts;
+    if (alertPopup && !alerts.some(a => a.properties.id === alertPopup.dataset.alert)) closeAlertPopup();
     // Give the alerts the whole panel while any alert is active; bring the sun/moon block back when clear
     document.getElementById('sun-row-fixed').style.display = hasWarning ? 'none' : '';
 
@@ -3179,6 +3189,8 @@ async function fetchAlerts() {
       .map(a => a.id || (a.properties.event + '|' + a.properties.sent));
     const hasNewHold = holdKeys.some(k => !seenHoldAlerts.has(k));
     if (hasNewHold) {
+      checkSevereNearby();
+      closeAlertPopup();
       holdKeys.forEach(k => seenHoldAlerts.add(k));
       try { sessionStorage.setItem('seenHoldAlerts', JSON.stringify([...seenHoldAlerts].slice(-50))); } catch (e) {}
       if (satMode !== 'radar') cycleSource('radar');
@@ -3215,6 +3227,64 @@ async function fetchAlerts() {
     document.getElementById('alert-content-inner').innerHTML = '<div class="alert-box ok"><div class="alert-head">Alerts Unavailable</div>Could not reach NWS API</div>';
   }
 }
+
+// ---- ALERT POP-OUT: double-click an alert for the full text, double-click again (or Esc) to close ----
+let popupAlerts = [];       // the alerts currently listed in the panel
+let alertPopup = null;
+
+// NWS text is hard-wrapped: join the lines of each paragraph and keep the blank lines between paragraphs
+function nwsText(text) {
+  return String(text || '')
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;')
+    .split(/\n\s*\n/)
+    .map(p => p.replace(/\s*\n\s*/g, ' ').trim())
+    .filter(Boolean)
+    .join('<br><br>');
+}
+
+function closeAlertPopup() {
+  if (alertPopup) alertPopup.remove();
+  alertPopup = null;
+}
+
+function openAlertPopup(box) {
+  closeAlertPopup();
+  const a = popupAlerts.find(x => x.properties.id === box.dataset.alert);
+  if (!a) return;
+  const p = a.properties;
+  const headline = p.event.includes('Warning') ? '' : [].concat(p.parameters?.NWSheadline || [])[0];
+
+  alertPopup = document.createElement('div');
+  alertPopup.id = 'alert-popup';
+  alertPopup.className = 'alert-box';
+  alertPopup.dataset.alert = p.id;
+  alertPopup.style.cssText = box.style.cssText;                 // same colors as the small box
+  const tint = box.style.backgroundColor;
+  alertPopup.style.background = `linear-gradient(${tint}, ${tint}), #0b0f14`;   // solid behind the tint
+  alertPopup.innerHTML = box.querySelector('.alert-head').outerHTML + [
+    `A ${p.event} has been issued from ${formatAlertTime(p.onset)} until ${formatAlertTime(p.ends || p.expires)}`,
+    nwsText(headline),
+    nwsText(p.description),
+    nwsText(p.instruction),
+  ].filter(Boolean).join('<br><br>');
+  alertPopup.addEventListener('dblclick', closeAlertPopup);
+  document.body.appendChild(alertPopup);
+
+  // line up with the alerts panel, grow to the left, and stay on screen
+  const panel = document.getElementById('alerts').getBoundingClientRect();
+  const width = Math.min(window.innerWidth - 20, Math.max(panel.width, window.innerWidth * 0.4));
+  alertPopup.style.width = width + 'px';
+  alertPopup.style.left = Math.max(10, Math.min(panel.right - width, window.innerWidth - width - 10)) + 'px';
+  alertPopup.style.top = Math.max(10, Math.min(panel.top, window.innerHeight - alertPopup.offsetHeight - 10)) + 'px';
+  alertPopup.animate([{ opacity: 0, transform: 'scale(0.95)' }, { opacity: 1, transform: 'scale(1)' }],
+    { duration: 200, easing: 'ease-out' });
+}
+
+document.getElementById('alert-content-inner').addEventListener('dblclick', e => {
+  const box = e.target.closest('.alert-box[data-alert]');
+  if (box) openAlertPopup(box);
+});
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeAlertPopup(); });
 
 // ---- WX STORIES ----
 let wxStories        = [];
@@ -6601,6 +6671,8 @@ const MRMS_CFG = {
   refreshMinBref: 2,   // BREF: minutes between data checks             // how often to check for new radar data
   center:       [41.81, -92.88],
   zoom:         7.5,
+  severeZoomMiles: 0,      // zoom to warnings this close (0 = only ones covering your location)
+  severeZoom:      9,
   opacity:      1,              // radar layer, 0 to 1 (map lines and names are drawn on top)
   countyColor:  'rgba(90,95,108,0.9)',
   stateColor:   '#ffffff',
@@ -6609,7 +6681,7 @@ const MRMS_CFG = {
   alertFill:    0.4,            // county-based alert shading, 0 to 1
   alertRefreshMin: 1,
   // Outline thickness in pixels. "Edge" is the black border behind the color (0 = no black border).
-  areaLine:     1.5,            // county-based watch/warning areas
+  areaLine:     2,            // county-based watch/warning areas
   areaEdge:     0.75,
   polygonLine:  3,              // storm-based warning polygons
   polygonEdge:  1.5,
@@ -6640,6 +6712,12 @@ const MRMS_ALERT_COLORS = [
   ['Flood Advisory', '#00FF7F'], ['Special Weather Statement', '#FFE4B5'],
   ['Cold Weather Advisory', '#AFEEEE'], ['Dense Smoke Advisory', '#F0E68C'],
   ['Air Quality Alert', '#808080'],
+];
+
+// These draw UNDERNEATH the radar. Every other alert draws its outline on top.
+const MRMS_BELOW_RADAR = [
+  'Flash Flood Warning', 'Flash Flood Statement', 'Flash Flood Watch',
+  'Flood Warning', 'Flood Watch', 'Flood Advisory',
 ];
 
 // State FIPS code -> postal code, used to ask only for the states on screen
@@ -6702,6 +6780,13 @@ function updateRadarProduct() {
   updateRadarLabel();
 }
 
+let mrmsRadarHidden = false;
+function setRadarVisible(show) {
+  mrmsRadarHidden = !show;
+  if (mrmsMap) mrmsMap.getPane('radarPane').style.opacity = show ? 1 : 0;
+  document.getElementById('mrms-radar-toggle').textContent = show ? 'RADAR ON' : 'RADAR OFF';
+}
+
 // A product button was clicked
 function chooseMrmsProduct(product) {
   mrmsChoice = product;
@@ -6735,6 +6820,20 @@ function milesToWarning(geometry) {
 
 let severeSeen = new Set();
 
+let mrmsZoomKey = null;     // the warning the map is zoomed on
+function zoomToWarning() {
+  if (!mrmsMap || satMode !== 'radar') return;
+  const close = severeNearby.filter(w => w.miles <= MRMS_CFG.severeZoomMiles).sort((a, b) => a.miles - b.miles);
+  if (close.some(w => w.key === mrmsZoomKey)) return;     // already on it: leave manual panning alone
+  if (close.length) {
+    mrmsZoomKey = close[0].key;
+    mrmsMap.setView(L.geoJSON(close[0].geometry).getBounds().getCenter(), MRMS_CFG.severeZoom);
+  } else if (mrmsZoomKey) {
+    mrmsZoomKey = null;
+    mrmsMap.setView(MRMS_CFG.center, MRMS_CFG.zoom);
+  }
+}
+
 async function checkSevereNearby() {
   try {
     const res = await fetch('https://api.weather.gov/alerts/active?status=actual&event=' +
@@ -6744,10 +6843,12 @@ async function checkSevereNearby() {
     severeNearby = features.flatMap(f => {
       const p = f.properties, vtec = p.parameters?.VTEC?.[0] || '';
       if (!f.geometry || p.messageType === 'Cancel' || /\.(CAN|EXP)\./.test(vtec)) return [];
-      if (milesToWarning(f.geometry) > MRMS_CFG.severeMiles) return [];
+      //if (milesToWarning(f.geometry) > MRMS_CFG.severeMiles) return [];
+      const miles = milesToWarning(f.geometry);
+      if (miles > MRMS_CFG.severeMiles) return [];
       // the VTEC event number stays the same when a warning is updated
       const id = vtec.match(/\.(\w{4}\.[A-Z]{2}\.[A-Z]\.\d{4})\./);
-      return [{ key: id ? id[1] : f.id, ends: Date.parse(p.ends || p.expires) || Infinity }];
+      return [{ key: id ? id[1] : f.id, ends: Date.parse(p.ends || p.expires) || Infinity, miles, geometry: f.geometry }];
     });
   } catch (e) {
     console.warn('Nearby severe check failed', e);       // keep what we knew, minus anything expired
@@ -6756,6 +6857,8 @@ async function checkSevereNearby() {
   const isNew = severeNearby.some(w => !severeSeen.has(w.key));
   severeNearby.forEach(w => severeSeen.add(w.key));
   updateRadarProduct();
+  zoomToWarning();
+  if (isNew) setRadarVisible(true);
   if (isNew && MRMS_CFG.severeSwitchPanel && satMode !== 'radar') cycleSource('radar');
 }
 
@@ -6770,7 +6873,7 @@ function initMrmsMap() {
     mrmsMap.getPane(name).style.pointerEvents = 'none';
   });
   addStateLines(mrmsMap, 'haloPane', 'bordersPane');
-  addInterstates(mrmsMap);
+  //addInterstates(mrmsMap);
   mrmsCounties = fetch('https://cdn.jsdelivr.net/npm/us-atlas@3/counties-10m.json')
     .then(r => r.json())
     .then(topo => topojson.feature(topo, topo.objects.counties).features
@@ -6863,9 +6966,16 @@ async function refreshMrmsAlerts() {
   drawMrmsAlerts();
 }
 
+
+let mrmsUnderRenderer;
 async function drawMrmsAlerts() {
   const counties = await mrmsCounties.catch(() => []);
   if (satMode !== 'radar') return;
+  if (!mrmsUnderRenderer) {
+    mrmsMap.createPane('alertUnderPane').style.zIndex = 260;   // radar is at 300
+    mrmsMap.getPane('alertUnderPane').style.pointerEvents = 'none';
+    mrmsUnderRenderer = L.canvas({ pane: 'alertUnderPane' });
+  }
   const view = mrmsMap.getBounds();
   const rankOf = f => MRMS_ALERT_COLORS.findIndex(a => a[0] === f.properties.event);
   const countyRank = new Map();   // FIPS -> highest-priority county alert
@@ -6902,11 +7012,12 @@ async function drawMrmsAlerts() {
   // outline (no fill) around each county-based area, above the radar; highest priority drawn last
   [...areas.keys()].sort((x, y) => y - x).forEach(rank => {
     const list = areas.get(rank);
+    const onTop = !MRMS_BELOW_RADAR.includes(MRMS_ALERT_COLORS[rank][0]);
     const outline = topojson.merge(list[0].topo, list.map(c => c.shape));
     const { areaLine: line, areaEdge: edge } = MRMS_CFG;
     [['#000000', edge ? line + 2 * edge : 0], [MRMS_ALERT_COLORS[rank][1], line]].filter(x => x[1]).forEach(([color, weight]) => {
       L.geoJSON(outline, {
-        pane: 'alertLinePane', renderer: mrmsLineRenderer, interactive: false,
+        pane: onTop ? 'alertLinePane' : 'alertUnderPane', renderer: onTop ? mrmsLineRenderer : mrmsUnderRenderer, interactive: false,
         style: { color, weight, fill: false },
       }).addTo(mrmsAlertLayer);
     });
@@ -6914,11 +7025,20 @@ async function drawMrmsAlerts() {
   // lowest priority first, so tornado warnings end up on top
   polygons.sort((x, y) => y.rank - x.rank).forEach(({ f, rank }) => {
     shown.add(rank);
+    const color = MRMS_ALERT_COLORS[rank][1];
+    if (MRMS_BELOW_RADAR.includes(MRMS_ALERT_COLORS[rank][0])) {    // under the radar: fill, no on-top outline
+      L.geoJSON(f, {
+        pane: 'alertUnderPane', renderer: mrmsUnderRenderer, interactive: false,
+        //style: { stroke: false, fillColor: color, fillOpacity: MRMS_CFG.alertFill },
+        style: { color, weight: 2, fillColor: color, fillOpacity: MRMS_CFG.alertFill },
+      }).addTo(mrmsAlertLayer);
+      return;
+    }
     const { polygonLine: line, polygonEdge: edge } = MRMS_CFG;
-    [['#000000', edge ? line + 2 * edge : 0], [MRMS_ALERT_COLORS[rank][1], line]].filter(x => x[1]).forEach(([color, weight]) => {
+    [['#000000', edge ? line + 2 * edge : 0], [color, line]].filter(x => x[1]).forEach(([c, weight]) => {
       L.geoJSON(f, {
         pane: 'warnPane', renderer: mrmsWarnRenderer, interactive: false,
-        style: { color, weight, fill: false },
+        style: { color: c, weight, fill: false },
       }).addTo(mrmsAlertLayer);
     });
   });
@@ -7031,6 +7151,7 @@ function showMrms(on) {
   document.getElementById('sat-iframe').style.display = 'none';
   if (!mrmsMap) initMrmsMap();
   mrmsMap.invalidateSize();
+  zoomToWarning();
   refreshMrms();
   //mrmsRefreshTimer = setInterval(refreshMrms, MRMS_CFG.refreshMin * 60000);
   startMrmsRefresh();
@@ -7729,7 +7850,7 @@ function addTileLabels(map) {
 }
 
 // SPC & MRMS Interstates
-let interstateData = null;   // downloaded once, shared by both maps
+/*let interstateData = null;   // downloaded once, shared by both maps
 
 function addInterstates(map) {
   const url = 'https://tigerweb.geo.census.gov/arcgis/rest/services/TIGERweb/Transportation/MapServer/0/query' +
@@ -7751,7 +7872,7 @@ function addInterstates(map) {
       }).addTo(map);
     });
   }).catch(e => { interstateData = null; console.warn('Interstates unavailable', e); });
-}
+}*/
 
 // ---- One-time map init (called when SPC panel first becomes visible) ----
 async function initSPCMap() {
